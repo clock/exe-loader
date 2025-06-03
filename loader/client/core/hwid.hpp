@@ -9,6 +9,7 @@
 #include <Wbemidl.h>
 #include <sstream>
 #include <intrin.h>
+#include <winioctl.h>
 
 #pragma comment(lib, "dxgi.lib")
 #pragma comment(lib, "iphlpapi.lib")

@@ -77,10 +77,15 @@
       <PreprocessorDefinitions>WIN32;_DEBUG;_CONSOLE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <ConformanceMode>true</ConformanceMode>
       <LanguageStandard>stdcpp17</LanguageStandard>
+      <AdditionalIncludeDirectories>;$(ProjectDir)third_party\imgui;$(ProjectDir)third_party\imgui\backends;$(ProjectDir)</AdditionalIncludeDirectories>
     </ClCompile>
     <Link>
       <SubSystem>Console</SubSystem>
       <GenerateDebugInformation>true</GenerateDebugInformation>
+      <AdditionalDependencies>$(CoreLibraryDependencies);%(AdditionalDependencies);d3d11.lib;
+dxgi.lib;
+user32.lib;
+gdi32.lib</AdditionalDependencies>
     </Link>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">
@@ -92,12 +97,17 @@
       <PreprocessorDefinitions>WIN32;NDEBUG;_CONSOLE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <ConformanceMode>true</ConformanceMode>
       <LanguageStandard>stdcpp17</LanguageStandard>
+      <AdditionalIncludeDirectories>;$(ProjectDir)third_party\imgui;$(ProjectDir)third_party\imgui\backends;$(ProjectDir)</AdditionalIncludeDirectories>
     </ClCompile>
     <Link>
       <SubSystem>Console</SubSystem>
       <EnableCOMDATFolding>true</EnableCOMDATFolding>
       <OptimizeReferences>true</OptimizeReferences>
       <GenerateDebugInformation>true</GenerateDebugInformation>
+      <AdditionalDependencies>$(CoreLibraryDependencies);%(AdditionalDependencies);d3d11.lib;
+dxgi.lib;
+user32.lib;
+gdi32.lib</AdditionalDependencies>
     </Link>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
@@ -106,13 +116,16 @@
       <SDLCheck>true</SDLCheck>
       <PreprocessorDefinitions>_DEBUG;_CONSOLE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <ConformanceMode>true</ConformanceMode>
-      <AdditionalIncludeDirectories>E:\Sources\loader-cpp\loader\dependencies\shared\x64\debug\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>E:\Sources\loader-cpp\loader\dependencies\shared\x64\debug\include;%(AdditionalIncludeDirectories);$(ProjectDir);$(ProjectDir)dependencies\imgui;$(ProjectDir)dependencies\imgui\backends;E:\Sources\exe-loader\loader\dependencies\imgui;E:\Sources\exe-loader\loader\dependencies\imgui\backends</AdditionalIncludeDirectories>
       <LanguageStandard>stdcpp17</LanguageStandard>
     </ClCompile>
     <Link>
       <SubSystem>Console</SubSystem>
       <GenerateDebugInformation>true</GenerateDebugInformation>
-      <AdditionalDependencies>$(ProjectDir)..\dependencies\shared\x64\debug\lib\libcrypto.lib;$(ProjectDir)..\dependencies\shared\x64\debug\lib\libssl.lib;Ws2_32.lib;Crypt32.lib;iphlpapi.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>$(ProjectDir)..\dependencies\shared\x64\debug\lib\libcrypto.lib;$(ProjectDir)..\dependencies\shared\x64\debug\lib\libssl.lib;Ws2_32.lib;Crypt32.lib;iphlpapi.lib;%(AdditionalDependencies);d3d11.lib;
+dxgi.lib;
+user32.lib;
+gdi32.lib</AdditionalDependencies>
     </Link>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
@@ -123,7 +136,7 @@
       <SDLCheck>true</SDLCheck>
       <PreprocessorDefinitions>NDEBUG;_CONSOLE;OPENSSL_NO_DLL;CRYPTO_STATICLIB;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <ConformanceMode>true</ConformanceMode>
-      <AdditionalIncludeDirectories>E:\Sources\loader-cpp\loader\dependencies\shared\x64\release\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>E:\Sources\loader-cpp\loader\dependencies\shared\x64\release\include;%(AdditionalIncludeDirectories);$(ProjectDir);$(ProjectDir)dependencies\imgui;$(ProjectDir)dependencies\imgui\backends;E:\Sources\exe-loader\loader\dependencies\imgui;E:\Sources\exe-loader\loader\dependencies\imgui\backends</AdditionalIncludeDirectories>
       <RuntimeLibrary>MultiThreaded</RuntimeLibrary>
       <LanguageStandard>stdcpp17</LanguageStandard>
     </ClCompile>
@@ -132,23 +145,46 @@
       <EnableCOMDATFolding>true</EnableCOMDATFolding>
       <OptimizeReferences>true</OptimizeReferences>
       <GenerateDebugInformation>true</GenerateDebugInformation>
-      <AdditionalDependencies>$(ProjectDir)..\dependencies\shared\x64\release\lib\libcrypto.lib;$(ProjectDir)..\dependencies\shared\x64\release\lib\libssl.lib;Ws2_32.lib;Crypt32.lib;iphlpapi.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>$(ProjectDir)..\dependencies\shared\x64\release\lib\libcrypto.lib;$(ProjectDir)..\dependencies\shared\x64\release\lib\libssl.lib;Ws2_32.lib;Crypt32.lib;iphlpapi.lib;%(AdditionalDependencies);d3d11.lib;
+dxgi.lib;
+user32.lib;
+gdi32.lib</AdditionalDependencies>
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClCompile Include="core\client.cpp" />
+    <ClCompile Include="core\client_gui.cpp" />
+    <ClCompile Include="core\gui.cpp" />
     <ClCompile Include="core\pretty_print.cpp" />
     <ClCompile Include="core\process.cpp" />
+    <ClCompile Include="imgui\backends\imgui_impl_dx11.cpp" />
+    <ClCompile Include="imgui\backends\imgui_impl_win32.cpp" />
+    <ClCompile Include="imgui\imgui.cpp" />
+    <ClCompile Include="imgui\imgui_demo.cpp" />
+    <ClCompile Include="imgui\imgui_draw.cpp" />
+    <ClCompile Include="imgui\imgui_tables.cpp" />
+    <ClCompile Include="imgui\imgui_widgets.cpp" />
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="core\api.hpp" />
+    <ClInclude Include="core\client_gui.hpp" />
     <ClInclude Include="core\client_setup.hpp" />
     <ClInclude Include="core\communication.hpp" />
+    <ClInclude Include="core\gui.hpp" />
     <ClInclude Include="core\hwid.hpp" />
     <ClInclude Include="core\packet_builder.hpp" />
     <ClInclude Include="core\pretty_print.hpp" />
     <ClInclude Include="core\process.hpp" />
     <ClInclude Include="core\syscall.hpp" />
     <ClInclude Include="core\user.hpp" />
+    <ClInclude Include="imgui\backends\imgui_impl_dx11.h" />
+    <ClInclude Include="imgui\backends\imgui_impl_win32.h" />
+    <ClInclude Include="imgui\imconfig.h" />
+    <ClInclude Include="imgui\imgui.h" />
+    <ClInclude Include="imgui\imgui_internal.h" />
+    <ClInclude Include="imgui\imstb_rectpack.h" />
+    <ClInclude Include="imgui\imstb_textedit.h" />
+    <ClInclude Include="imgui\imstb_truetype.h" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets">
