@@ -38,7 +38,7 @@ extern "C" {
         if (g_api->imgui_begin && g_api->imgui_end && g_api->imgui_text) {
             if (g_api->imgui_begin("injected dll interface", 0, 0)) {
                 g_api->imgui_text("hello from injected dll!");
-                g_api->imgui_text("your injection system is working perfectly");
+                g_api->imgui_text("injection shit working :DDDD");
 
                 if (g_api->imgui_separator) {
                     g_api->imgui_separator();
