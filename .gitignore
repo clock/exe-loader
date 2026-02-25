@@ -404,3 +404,18 @@ FodyWeavers.xsd
 
 # JetBrains Rider
 *.sln.iml
+
+# Compiled DLLs and EXEs in project directories (build output)
+*.dll
+*.exe
+!loader/dependencies/**
+
+# ImGui editor state
+imgui.ini
+
+# Server TLS credentials — never commit private keys
+*.crt
+*.key
+
+# Claude Code local session data
+.claude/
