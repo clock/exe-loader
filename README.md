@@ -1,87 +1,96 @@
 # exe-loader
 
-A proof-of-concept for delivering and executing PE modules without ever calling `LoadLibrary`. The server prepares a DLL for a specific memory address and streams it to the client, which manually maps and executes it entirely from heap memory.
+A pattern for building SaaS executables where the product logic never ships with the binary. The exe is a generic shell — it authenticates the user, receives an encrypted logic blob from the server, maps it directly into its own memory, and runs it. The logic itself is a stripped, CRT-free DLL compiled down to a position-independent blob.
 
 ---
 
-## Why manual mapping?
+## The core idea
 
-`LoadLibrary` registers the module with the OS loader — it appears in `PEB->Ldr`, is visible to `EnumProcessModules`, and its headers sit at a well-known address. Manual mapping avoids all of this. The DLL lives in an anonymous `VirtualAlloc` region with no loader bookkeeping, no module list entry, and no file path on disk at the client.
+In a typical SaaS desktop app, you ship your logic inside the exe. Anyone who has the exe has the logic — they can reverse it, redistribute it, or use it without paying.
 
-The other reason is control. The server can rewrite the image before the client ever sees it — applying relocations for the exact address the client allocated, stripping debug directories, zeroing the DOS stub gap, and clearing bound/delay import tables. By the time the client receives bytes, the image is already position-correct.
+This flips that model:
 
----
+- The **exe** is a dumb shell. It handles auth, GUI, and communication. It contains no product logic.
+- The **logic** lives on the server as a DLL. It's never written to disk on the client.
+- On login, the server authenticates the user (with credentials + hardware fingerprint), then streams the DLL directly into the exe's own memory.
+- The exe calls into the loaded blob via a function table. The blob does whatever the product actually does.
 
-## How the PE gets prepared (server side)
-
-The `server_processor` class does the mapping work before transmission:
-
-1. **Copy headers and sections** into a flat `image_size` buffer, same layout as if `LoadLibrary` had mapped it.
-
-2. **Apply relocations** — compute `delta = client_base - image_base`, walk the `.reloc` section, and patch every `IMAGE_REL_BASED_DIR64` entry. The client's image needs no relocation work at all on arrival.
-
-3. **Extract imports** — instead of leaving a normal IAT, the server reads every import descriptor, records `(module, function, rva_of_iat_slot)` tuples, and **zeros the IAT slots**. These tuples are sent to the client as a separate import list so it can resolve them locally using `GetProcAddress`.
-
-4. **Sanitize PE headers** — the debug data directory and bound-import directory are zeroed out before transmission.
-
-The reason imports are handled this way rather than pre-resolved on the server: the server doesn't know which addresses functions live at on the client machine (ASLR). The client resolves them with its own `GetModuleHandle`/`LoadLibrary`/`GetProcAddress` and writes the result directly into the IAT slot at the given RVA.
+The result: the logic only exists in memory, on machines that have authenticated. No file on disk, no module in the OS loader's list, no persistent artifact.
 
 ---
 
-## The injection handshake
+## Why the DLL has to be CRT-free
 
-```
-Client                          Server
-  |--- INJECT (software id) ---->|
-  |<-- INJECT (image_size) ------|
-  |--- INJECT (base_address) --->|   client VirtualAlloc'd here
-  |<-- IMPORT_COUNT (n) ---------|
-  |<-- INJECT x n (import info) -|   module, function, rva
-  |--- ENTRY_POINT (ack) ------->|   "imports resolved"
-  |<-- MAPPED_IMAGE (chunks) ----|   processed image data
-```
+When `LoadLibrary` loads a DLL normally, Windows runs `DllMain` and the CRT init code sets up the heap, initialises static objects, and calls global constructors. None of that happens here — we're manually mapping the DLL into a `VirtualAlloc`'d region and jumping straight to the entry point ourselves. The OS loader is never involved.
 
-After receiving all chunks, the client parses the export directory to find `dll_entry` by name, builds an `api_table`, and calls it directly.
+If the blob depends on the CRT, it will crash: there's no CRT heap, no static initialisation, no exception unwinding setup.
 
----
-
-## CRT-free DLLs
-
-Modules loaded this way never go through `DllMain`. The Windows loader isn't involved at all, so CRT initialisation (`_CRT_INIT`, global constructors, etc.) never runs. A DLL that depends on the CRT will crash.
-
-The example DLL is compiled with `/NODEFAULTLIB` and linked with a stub entry point (`dll_entry_stub`) via:
+The solution is to strip the CRT entirely and write the blob like firmware:
 
 ```cpp
 #pragma comment(linker, "/ENTRY:dll_entry_stub")
 #pragma comment(linker, "/NODEFAULTLIB")
+
+// floating point ops require this symbol — CRT normally provides it
+int _fltused = 1;
 ```
 
-This means:
-- No heap (`malloc`/`new`) unless you bring your own allocator or use `HeapAlloc` directly.
-- No `printf`, `sprintf`, `std::string`, or anything that touches the CRT.
-- No C++ exceptions (SEH still works).
-- No static initialisers.
-- `int _fltused = 1;` must be defined manually to use floating-point operations, because the CRT normally provides this symbol.
+Practically, this means:
+- No `malloc`/`new` — use `HeapAlloc`/`VirtualAlloc` directly, or avoid allocation
+- No `printf`/`sprintf`/`std::string` — anything touching the CRT heap is off-limits
+- No global objects with constructors
+- No C++ exceptions (SEH still works)
+- No standard library
 
-Instead of the loader calling `DllMain`, the host calls `dll_entry(api_table*)` after mapping. The DLL registers its render and settings callbacks through the table and returns. Everything from that point is driven by the host calling those function pointers.
-
----
-
-## The api_table
-
-The host passes a single struct to `dll_entry`:
+Instead of importing host functions through the IAT (which would require the CRT and a normal load), the blob gets everything it needs through a single pointer passed at entry:
 
 ```cpp
 struct api_table {
-    void (*print)(const char*);       // logging back to the host
-    dll_render_func* dll_render_callback;    // host writes here on each frame
-    dll_settings_func* dll_settings_callback; // host calls this to push settings
+    void (*print)(const char*);
+    dll_render_func*    dll_render_callback;
+    dll_settings_func*  dll_settings_callback;
 };
+
+void __stdcall dll_entry(api_table* api) {
+    // register callbacks, store api pointer, done
+    *api->dll_render_callback   = my_render_func;
+    *api->dll_settings_callback = my_settings_func;
+}
 ```
 
-The DLL writes its own function pointers into `dll_render_callback` and `dll_settings_callback`. The host then calls those pointers directly each frame / on settings change. No imports needed — the DLL gets everything it needs through one pointer passed at load time.
+The host calls `dll_entry` once after mapping. After that, it drives the blob by calling the function pointers the blob registered. No imports, no loader, no runtime.
 
-`dll_settings` is a plain struct (no vtable, no CRT types) that must be binary-identical between `api.hpp` and the DLL. Because there's no CRT and no dynamic allocation, settings are copied by value into a static `g_current_settings`.
+---
+
+## How the server prepares the blob
+
+The server can't just send the raw DLL — it wouldn't work at an arbitrary address. Before streaming, `server_processor` rewrites the image for the exact memory address the client allocated:
+
+1. **Relocations** — compute `delta = client_base - image_base` and patch every absolute pointer in the `.reloc` section. The blob arrives position-correct.
+2. **Import extraction** — instead of leaving a normal IAT, the server zeroes all IAT slots and records `(module, function, rva)` tuples. These are sent to the client first, which resolves them with `GetProcAddress` and patches the slots directly. The server has no way to know what addresses functions live at on the client due to ASLR.
+3. **Header sanitisation** — debug directory zeroed, bound imports cleared, DOS stub gap zeroed. Less to look at in memory.
+
+The handshake:
+
+```
+Client                           Server
+  |--- INJECT (software id) ----->|
+  |<-- image size ----------------|
+  |--- allocated base address --->|
+  |<-- import list (n entries) ---|   module + function + rva to patch
+  |--- imports resolved (ack) --->|
+  |<-- image chunks --------------|
+  [call dll_entry with api_table]
+```
+
+---
+
+## What the exe gains
+
+- **Logic updates** are server-side. Redistribute nothing.
+- **Per-user delivery** — the server knows who authenticated, can deliver different blobs to different users or roles.
+- **Hardware locking** — HWID (CPU, GPU, HDD serial, MAC, BIOS serial) is collected and sent at login. The server decides whether to deliver anything.
+- **No artifact on disk** — the blob is `VirtualAlloc`'d, used, and released. It never touches the filesystem.
 
 ---
 
@@ -93,3 +102,5 @@ loader/
   server/         TLS server, PE processor, per-client handler threads
   example-dll/    Minimal CRT-free DLL template
 ```
+
+Communication is TLS (OpenSSL) over port 4443 with fixed 4096-byte packets.

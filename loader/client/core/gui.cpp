@@ -13,12 +13,17 @@
 #include <excpt.h>
 #include "pretty_print.hpp"
 
+// gui.cpp
+
 // global directx variables
 static ID3D11Device* g_pd3d_device = nullptr;
 static ID3D11DeviceContext* g_pd3d_device_context = nullptr;
 static IDXGISwapChain* g_swap_chain = nullptr;
 static ID3D11RenderTargetView* g_main_render_target_view = nullptr;
 static HWND g_hwnd = nullptr;
+
+// global gui instance for wndproc access
+static gui* g_gui_instance = nullptr;
 
 // forward declarations
 bool create_device_d3d(HWND hwnd);
@@ -28,16 +33,257 @@ void cleanup_render_target();
 LRESULT WINAPI wnd_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam);
 
 gui::gui() : m_initialized(false), m_should_close(false), m_current_state(GUI_STATE_LOGIN),
-m_auth_in_progress(false), m_selected_software(-1), m_injection_in_progress(false) {
+m_auth_in_progress(false), m_selected_software(-1), m_injection_in_progress(false),
+m_dll_module_base(nullptr), m_dll_loaded(false) {
     memset(m_username, 0, sizeof(m_username));
     memset(m_password, 0, sizeof(m_password));
+
+    memset(&m_current_settings, 0, sizeof(m_current_settings));
+
+    // initialize default settings
+    m_current_settings.aimbot_fov = 60.0f;
+    m_current_settings.aimbot_smoothness = 5.0f;
+    m_current_settings.aimbot_target = 0; // head
+    m_current_settings.aimbot_visible_only = true;
+
+    m_current_settings.esp_distance = 500.0f;
+    m_current_settings.esp_mode = 2; // both
+    m_current_settings.esp_box_color[0] = 1.0f; // red
+    m_current_settings.esp_box_color[1] = 0.0f; // green  
+    m_current_settings.esp_box_color[2] = 0.0f; // blue
+    m_current_settings.esp_skeleton_color[0] = 0.0f; // red
+    m_current_settings.esp_skeleton_color[1] = 1.0f; // green
+    m_current_settings.esp_skeleton_color[2] = 0.0f; // blue
+    m_current_settings.esp_show_names = true;
+    m_current_settings.esp_show_health = true;
+    m_current_settings.esp_show_distance = false;
+
+    m_current_settings.speed_multiplier = 1.5f;
+    m_current_settings.auto_fire_delay = 50;
+    m_current_settings.fov_changer = 90.0f;
 }
 
 gui::~gui() {
     cleanup();
 }
 
+void gui::render_software_menu() {
+    ImGui::SetNextWindowPos(ImVec2(0, 0));
+    ImGui::SetNextWindowSize(ImGui::GetMainViewport()->Size);
+
+    if (ImGui::Begin("software control", nullptr, ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoTitleBar)) {
+        ImVec2 window_size = ImGui::GetWindowSize();
+
+        // create scrollable area for all settings
+        ImGui::SetCursorPosX(50);
+        ImGui::SetCursorPosY(50);
+        ImGui::BeginChild("settings_scroll", ImVec2(window_size.x - 100, window_size.y - 150), true);
+
+        bool settings_changed = false;
+
+        // main features section
+        ImGui::Text("main features");
+        ImGui::Separator();
+        ImGui::Spacing();
+
+        if (ImGui::Checkbox("aimbot", &m_current_settings.aimbot_enabled)) settings_changed = true;
+        if (ImGui::Checkbox("esp", &m_current_settings.esp_enabled)) settings_changed = true;
+        if (ImGui::Checkbox("no recoil", &m_current_settings.no_recoil)) settings_changed = true;
+        if (ImGui::Checkbox("speed hack", &m_current_settings.speed_hack)) settings_changed = true;
+        if (ImGui::Checkbox("auto fire", &m_current_settings.auto_fire)) settings_changed = true;
+        if (ImGui::Checkbox("bhop", &m_current_settings.bhop_enabled)) settings_changed = true;
+        if (ImGui::Checkbox("remove flash", &m_current_settings.remove_flash)) settings_changed = true;
+
+        ImGui::Spacing();
+        ImGui::Spacing();
+
+        // aimbot settings section
+        ImGui::Text("aimbot settings");
+        ImGui::Separator();
+        ImGui::Spacing();
+
+        if (ImGui::SliderFloat("fov", &m_current_settings.aimbot_fov, 1.0f, 180.0f, "%.1f")) settings_changed = true;
+        if (ImGui::SliderFloat("smoothness", &m_current_settings.aimbot_smoothness, 0.1f, 20.0f, "%.1f")) settings_changed = true;
+
+        const char* target_options[] = { "head", "chest", "body" };
+        if (ImGui::Combo("target", &m_current_settings.aimbot_target, target_options, 3)) settings_changed = true;
+
+        if (ImGui::Checkbox("visible only", &m_current_settings.aimbot_visible_only)) settings_changed = true;
+
+        ImGui::Spacing();
+        ImGui::Spacing();
+
+        // esp settings section  
+        ImGui::Text("esp settings");
+        ImGui::Separator();
+        ImGui::Spacing();
+
+        if (ImGui::SliderFloat("distance", &m_current_settings.esp_distance, 10.0f, 1000.0f, "%.0f")) settings_changed = true;
+
+        const char* esp_modes[] = { "box only", "skeleton only", "both" };
+        if (ImGui::Combo("mode", &m_current_settings.esp_mode, esp_modes, 3)) settings_changed = true;
+
+        if (ImGui::ColorEdit3("box color", m_current_settings.esp_box_color)) settings_changed = true;
+        if (ImGui::ColorEdit3("skeleton color", m_current_settings.esp_skeleton_color)) settings_changed = true;
+
+        if (ImGui::Checkbox("show names", &m_current_settings.esp_show_names)) settings_changed = true;
+        if (ImGui::Checkbox("show health", &m_current_settings.esp_show_health)) settings_changed = true;
+        if (ImGui::Checkbox("show distance", &m_current_settings.esp_show_distance)) settings_changed = true;
+
+        ImGui::Spacing();
+        ImGui::Spacing();
+
+        // misc settings section
+        ImGui::Text("misc settings");
+        ImGui::Separator();
+        ImGui::Spacing();
+
+        if (ImGui::SliderFloat("speed multiplier", &m_current_settings.speed_multiplier, 1.0f, 10.0f, "%.1fx")) settings_changed = true;
+        if (ImGui::SliderInt("auto fire delay", &m_current_settings.auto_fire_delay, 1, 500, "%d ms")) settings_changed = true;
+        if (ImGui::SliderFloat("fov changer", &m_current_settings.fov_changer, 60.0f, 150.0f, "%.0f")) settings_changed = true;
+
+        ImGui::EndChild();
+
+        // send settings to dll if anything changed
+        if (settings_changed) send_settings_to_dll();
+
+        // bottom buttons
+        ImGui::SetCursorPosX((window_size.x - 200) * 0.5f);
+        ImGui::SetCursorPosY(window_size.y - 80);
+
+        if (ImGui::Button("back to selection", ImVec2(200, 30)))
+            m_current_state = GUI_STATE_SOFTWARE_SELECT;
+
+        ImGui::Spacing();
+        if (!m_status_message.empty()) {
+            ImGui::SetCursorPosX((window_size.x - ImGui::CalcTextSize(m_status_message.c_str()).x) * 0.5f);
+            ImGui::TextColored(ImVec4(0.8f, 0.8f, 0.8f, 1.0f), "%s", m_status_message.c_str());
+        }
+    }
+    ImGui::End();
+}
+
+void gui::send_settings_to_dll() {
+    if (!m_dll_loaded) {
+        printf("no dll loaded, skipping settings send\n");
+        return;
+    }
+
+    // validate pointer before calling
+    if (g_dll_settings_callback && (uintptr_t)g_dll_settings_callback > 0x10000) {
+        try {
+            g_dll_settings_callback(&m_current_settings);
+            printf("settings sent to dll\n");
+        }
+        catch (...) {
+            printf("exception calling dll, pointer corrupted, reinitializing...\n");
+            reinitialize_dll_api();
+            // try again after reinitialization
+            if (g_dll_settings_callback && (uintptr_t)g_dll_settings_callback > 0x10000) {
+                g_dll_settings_callback(&m_current_settings);
+                printf("settings sent to dll after reinitialization\n");
+            }
+        }
+    }
+    else {
+        printf("dll settings callback invalid (0x%llx), reinitializing...\n", (uintptr_t)g_dll_settings_callback);
+        reinitialize_dll_api();
+        // try again after reinitialization
+        if (g_dll_settings_callback && (uintptr_t)g_dll_settings_callback > 0x10000) {
+            g_dll_settings_callback(&m_current_settings);
+            printf("settings sent to dll after reinitialization\n");
+        }
+    }
+}
+
+void gui::reinitialize_dll_api() {
+    if (!m_dll_loaded || !m_dll_module_base) {
+        printf("no dll loaded for reinitialization\n");
+        return;
+    }
+
+    printf("reinitializing dll api after device restore...\n");
+    printf("current pointers before reset: render=0x%llx, settings=0x%llx\n",
+        (uintptr_t)g_dll_render_func, (uintptr_t)g_dll_settings_callback);
+
+    // reset global pointers first
+    g_dll_render_func = nullptr;
+    g_dll_settings_callback = nullptr;
+
+    try {
+        // find dll_entry function again
+        typedef void(__stdcall* dll_entry_stub)(api_table*);
+
+        IMAGE_DOS_HEADER* dos_header = reinterpret_cast<IMAGE_DOS_HEADER*>(m_dll_module_base);
+        if (dos_header->e_magic != IMAGE_DOS_SIGNATURE) {
+            printf("invalid DOS header, dll module corrupted\n");
+            return;
+        }
+
+        IMAGE_NT_HEADERS64* nt_headers = reinterpret_cast<IMAGE_NT_HEADERS64*>(
+            reinterpret_cast<uint8_t*>(m_dll_module_base) + dos_header->e_lfanew);
+
+        if (nt_headers->Signature != IMAGE_NT_SIGNATURE) {
+            printf("invalid NT header, dll module corrupted\n");
+            return;
+        }
+
+        IMAGE_DATA_DIRECTORY& export_dir = nt_headers->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_EXPORT];
+
+        if (export_dir.Size > 0) {
+            IMAGE_EXPORT_DIRECTORY* export_table = reinterpret_cast<IMAGE_EXPORT_DIRECTORY*>(
+                reinterpret_cast<uint8_t*>(m_dll_module_base) + export_dir.VirtualAddress);
+
+            uint32_t* name_ptrs = reinterpret_cast<uint32_t*>(
+                reinterpret_cast<uint8_t*>(m_dll_module_base) + export_table->AddressOfNames);
+            uint32_t* func_ptrs = reinterpret_cast<uint32_t*>(
+                reinterpret_cast<uint8_t*>(m_dll_module_base) + export_table->AddressOfFunctions);
+            uint16_t* ordinals = reinterpret_cast<uint16_t*>(
+                reinterpret_cast<uint8_t*>(m_dll_module_base) + export_table->AddressOfNameOrdinals);
+
+            for (uint32_t i = 0; i < export_table->NumberOfNames; i++) {
+                const char* func_name = reinterpret_cast<const char*>(
+                    reinterpret_cast<uint8_t*>(m_dll_module_base) + name_ptrs[i]);
+
+                if (strcmp(func_name, "dll_entry") == 0) {
+                    uint32_t func_rva = func_ptrs[ordinals[i]];
+                    dll_entry_stub entry_func = reinterpret_cast<dll_entry_stub>(
+                        reinterpret_cast<uint8_t*>(m_dll_module_base) + func_rva);
+
+                    printf("found dll_entry at 0x%llx, calling...\n", (uintptr_t)entry_func);
+
+                    // recreate api table and reinitialize
+                    api_table api = create_dll_api();
+                    entry_func(&api);
+
+                    printf("dll api reinitialized successfully\n");
+                    printf("new pointers after reset: render=0x%llx, settings=0x%llx\n",
+                        (uintptr_t)g_dll_render_func, (uintptr_t)g_dll_settings_callback);
+
+                    // resend current settings to dll
+                    if (g_dll_settings_callback && (uintptr_t)g_dll_settings_callback > 0x10000) {
+                        g_dll_settings_callback(&m_current_settings);
+                        printf("current settings resent to dll\n");
+                    }
+
+                    return;
+                }
+            }
+        }
+
+        printf("dll_entry function not found during reinitialization\n");
+    }
+    catch (...) {
+        printf("exception during dll reinitialization\n");
+        g_dll_render_func = nullptr;
+        g_dll_settings_callback = nullptr;
+    }
+}
+
 bool gui::init() {
+    // set global instance for wndproc access
+    g_gui_instance = this;
+
     // create window class
     WNDCLASSEXW wc = { sizeof(wc), CS_CLASSDC, wnd_proc, 0L, 0L, GetModuleHandle(nullptr), nullptr, nullptr, nullptr, nullptr, L"client_loader", nullptr };
     RegisterClassExW(&wc);
@@ -74,6 +320,9 @@ bool gui::init() {
 
 void gui::cleanup() {
     if (!m_initialized) return;
+
+    // clear global instance
+    g_gui_instance = nullptr;
 
     ImGui_ImplDX11_Shutdown();
     ImGui_ImplWin32_Shutdown();
@@ -140,7 +389,10 @@ void gui::render() {
     HRESULT device_state = g_pd3d_device->GetDeviceRemovedReason();
     if (FAILED(device_state)) {
         printf("DirectX device lost, trying to recreate render target\n");
-        recreate_render_target();
+        if (recreate_render_target()) {
+            printf("render target recreated, reinitializing dll...\n");
+            reinitialize_dll_api();
+        }
         return;
     }
 
@@ -157,13 +409,8 @@ void gui::render() {
     case GUI_STATE_SOFTWARE_SELECT:
         render_software_selection();
         break;
-    case GUI_STATE_DLL_CONTROL:
-        if (g_dll_render_func) {
-            g_dll_render_func();
-        }
-        else {
-            render_dll_fallback();
-        }
+    case GUI_SOFTWARE_MENU:
+        render_software_menu();
         break;
     }
 
@@ -302,7 +549,7 @@ void gui::render_software_selection() {
                 bool success = m_injection_callback(m_selected_software, m_auth_result.software_list);
                 if (success) {
                     m_status_message = "injection successful";
-                    // transfer control to dll will be called by the injection callback
+                    gui::switch_to_software();
                 }
                 else {
                     m_status_message = "injection failed";
@@ -329,13 +576,20 @@ void gui::set_injection_callback(std::function<bool(int, const std::vector<softw
     m_injection_callback = callback;
 }
 
-void gui::transfer_control_to_dll() {
-    m_current_state = GUI_STATE_DLL_CONTROL;
-    m_status_message = "gui control transferred to dll";
+void gui::switch_to_software() {
+    m_current_state = GUI_SOFTWARE_MENU;
+    m_status_message = "software menu";
 }
 
 void gui::set_status_message(const std::string& message) {
     m_status_message = message;
+}
+
+void gui::set_dll_module(void* module_base) {
+    m_dll_module_base = module_base;
+    m_dll_loaded = (module_base != nullptr);
+    printf("gui: dll module tracked for reinitialization: 0x%llx (loaded=%s)\n",
+        (uintptr_t)module_base, m_dll_loaded ? "true" : "false");
 }
 
 gui_state gui::get_current_state() const {
@@ -403,9 +657,51 @@ LRESULT WINAPI wnd_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
 
     switch (msg) {
     case WM_ENTERSIZEMOVE:
+        printf("window resize/move started\n");
         return 0;
 
     case WM_EXITSIZEMOVE:
+        printf("window resize/move ended, checking device state\n");
+        if (g_gui_instance && g_gui_instance->is_dll_loaded()) {
+            // check if dll callbacks are still valid
+            if (!g_dll_settings_callback || (uintptr_t)g_dll_settings_callback <= 0x10000) {
+                printf("dll callback invalid after resize, reinitializing...\n");
+                g_gui_instance->reinitialize_dll_api();
+            }
+        }
+        return 0;
+
+    case WM_ACTIVATE:
+        if (LOWORD(wparam) != WA_INACTIVE) {
+            printf("window activated (alt-tab back)\n");
+            if (g_gui_instance && g_gui_instance->is_dll_loaded()) {
+                printf("checking dll callbacks after alt-tab...\n");
+                // always reinitialize after alt-tab since pointers can become corrupted
+                if (!g_dll_settings_callback || (uintptr_t)g_dll_settings_callback <= 0x10000) {
+                    printf("dll callback invalid/lost during alt-tab, reinitializing...\n");
+                    g_gui_instance->reinitialize_dll_api();
+                }
+                else {
+                    g_gui_instance->reinitialize_dll_api();
+                    printf("dll callbacks appear valid (0x%llx)\n", (uintptr_t)g_dll_settings_callback);
+                }
+            }
+        }
+        else {
+            printf("window deactivated (alt-tab away)\n");
+        }
+        return 0;
+
+    case WM_SIZE:
+        if (wparam != SIZE_MINIMIZED && g_gui_instance && g_gui_instance->is_dll_loaded()) {
+            printf("window resized\n");
+            // check if we need to reinitialize dll after resize
+            if (!g_dll_settings_callback || (uintptr_t)g_dll_settings_callback <= 0x10000) {
+                printf("dll callback invalid after size change, reinitializing...\n");
+                g_gui_instance->reinitialize_dll_api();
+            }
+        }
+        return 0;
         return 0;
 
     case WM_DESTROY:

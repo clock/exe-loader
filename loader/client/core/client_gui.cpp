@@ -14,9 +14,10 @@
 #include <vector>
 
 dll_render_func g_dll_render_func = nullptr;
+dll_settings_func g_dll_settings_callback = nullptr;
 
 // forward declaration
-bool handle_injection(SSL* ssl, int software_index, std::vector<uint8_t>& available_software);
+bool handle_injection(SSL* ssl, int software_index, std::vector<uint8_t>& available_software, gui* app_gui = nullptr);
 
 namespace client_gui {
 
@@ -109,10 +110,11 @@ namespace client_gui {
             available_software.push_back(info.id);
 
         pretty::neutral("selected: %s", software_list[selected_index].name.c_str());
-        bool injection_success = handle_injection(client::ssl, selected_index, available_software);
+        bool injection_success = handle_injection(client::ssl, selected_index, available_software, app_gui);
 
-        if (injection_success && app_gui)
-            app_gui->transfer_control_to_dll();
+        if (injection_success && app_gui) {
+            app_gui->switch_to_software();
+        }
 
         return injection_success;
     }
@@ -121,7 +123,7 @@ namespace client_gui {
         client::cleanup();
     }
 
-    int client_gui::run() {
+    int run() {
         gui app_gui;
 
         if (!app_gui.init()) {
@@ -311,7 +313,7 @@ dll_entry_stub find_dll_entry(void* module_base) {
     return nullptr;
 }
 
-bool handle_injection(SSL* ssl, int software_index, std::vector<uint8_t>& available_software) {
+bool handle_injection(SSL* ssl, int software_index, std::vector<uint8_t>& available_software, gui* app_gui) {
     if (software_index >= available_software.size()) {
         pretty::neutral("invalid software selection");
         return false;
@@ -417,6 +419,15 @@ bool handle_injection(SSL* ssl, int software_index, std::vector<uint8_t>& availa
         Sleep(100);
 
         pretty::success("module executed successfully");
+
+        // track module base for reinitialization immediately after successful execution
+        if (app_gui) {
+            app_gui->set_dll_module(module_base);
+            printf("dll module tracked in gui\n");
+        }
+        else {
+            printf("warning: app_gui is null, cannot track dll module\n");
+        }
 
         // check if dll set the callback
         if (g_dll_render_func) {
